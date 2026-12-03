@@ -102,7 +102,7 @@ export class WidgetChatService {
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
-  async inbox(staff: StaffIdentity, q: { tab?: string; q?: string; page?: unknown; per_page?: unknown; widget_id?: unknown }) {
+  async inbox(staff: StaffIdentity, q: { tab?: string; q?: string; page?: unknown; per_page?: unknown; widget_id?: unknown; scope?: string }) {
     const tab: InboxTab = q.tab === 'read' || q.tab === 'closed' || q.tab === 'all' ? q.tab : 'unread';
     const page = int(q.page, 1, 1, 100000);
     const perPage = int(q.per_page, 30, 1, 100);
@@ -121,6 +121,10 @@ export class WidgetChatService {
       if (digits.length >= 3) { cond += ` OR REGEXP_REPLACE(wc.visitor_phone, '[^0-9]', '') LIKE ?`; params.push(`%${digits}%`); }
       where.push(cond + ')');
     }
+    const unscoped = where.join(' AND ');                 // for the "All chats" / "Assigned to me" totals — they ignore the scope itself
+    const unscopedParams = [...params];
+    // "Assigned to me": only the chats whose assigned staff member is the signed-in user
+    if (q.scope === 'mine') { where.push('wc.assigned_user_id = ?'); params.push(staff.id); }
     const base = where.join(' AND ');
 
     const tabCond = tab === 'all' ? '1 = 1' : tab === 'closed' ? CLOSED : tab === 'read' ? `NOT ${CLOSED} AND NOT ${UNREAD}` : `NOT ${CLOSED} AND ${UNREAD}`;
@@ -155,7 +159,15 @@ export class WidgetChatService {
       widget: { id: r.chat_widget_id, name: r.widget_name },
     }));
     const c = counts[0];
-    return { data, page, per_page: perPage, has_more: hasMore, counts: { all: Number(c.all), unread: Number(c.unread), read: Number(c.read), closed: Number(c.closed) } };
+    const [scopeRow] = await this.db.query<{ all: string; mine: string }>(
+      `SELECT COUNT(*) AS \`all\`, COALESCE(SUM(wc.assigned_user_id = ?), 0) AS mine FROM widget_conversations wc WHERE ${unscoped}`,
+      [staff.id, ...unscopedParams],
+    );
+    return {
+      data, page, per_page: perPage, has_more: hasMore,
+      counts: { all: Number(c.all), unread: Number(c.unread), read: Number(c.read), closed: Number(c.closed) },
+      scope_counts: { all: Number(scopeRow?.all ?? 0), mine: Number(scopeRow?.mine ?? 0) },
+    };
   }
 
   /** Conversation + its messages after `after` (or the latest `limit` when after=0). Opening a chat marks it read. */
