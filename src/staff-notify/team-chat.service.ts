@@ -56,7 +56,7 @@ export class TeamChatService {
   private async member(chatId: number, staffId: number): Promise<Member> {
     const rows = await this.db.query<Member>(
       `SELECT m.chat_id, c.type, m.role, c.only_admins_post, c.company_id
-         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id
+         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id AND c.deleted_at IS NULL
         WHERE m.chat_id = ? AND m.user_id = ? AND m.left_at IS NULL LIMIT 1`,
       [chatId, staffId],
     );

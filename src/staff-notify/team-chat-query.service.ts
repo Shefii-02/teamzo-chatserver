@@ -30,7 +30,7 @@ export class TeamChatQueryService {
   private async member(chatId: number, u: TeamUser): Promise<Row> {
     const r = await this.db.query<Row>(
       `SELECT m.*, c.type, c.name AS chat_name, c.avatar_url, c.only_admins_post, c.only_admins_edit, c.only_admins_add, c.created_by
-         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id
+         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id AND c.deleted_at IS NULL
         WHERE m.chat_id = ? AND m.user_id = ? AND m.left_at IS NULL AND c.company_id = ? LIMIT 1`,
       [chatId, u.id, u.companyId],
     );
@@ -91,7 +91,7 @@ export class TeamChatQueryService {
 
     const fetched = await this.db.query<Row>(
       `SELECT c.*, ${DT('c.last_message_at', 'last_message_at_s')}, m.last_read_message_id, m.cleared_before_id, m.muted, m.muted_until, m.role AS my_role
-         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id
+         FROM team_chat_members m JOIN team_chats c ON c.id = m.chat_id AND c.deleted_at IS NULL
         WHERE ${where.join(' AND ')}
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
         LIMIT ${perPage + 1} OFFSET ${(page - 1) * perPage}`,
@@ -107,7 +107,7 @@ export class TeamChatQueryService {
               SUM(JSON_CONTAINS(msg.mentions, CAST(? AS JSON))) AS mentions
          FROM team_chat_messages msg
          JOIN team_chat_members m ON m.chat_id = msg.chat_id AND m.user_id = ? AND m.left_at IS NULL
-         JOIN team_chats c ON c.id = msg.chat_id
+         JOIN team_chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL
         WHERE c.company_id = ? AND msg.deleted_at IS NULL AND msg.id > m.last_read_message_id
           AND (msg.sender_id IS NULL OR msg.sender_id <> ?)
         GROUP BY c.id, c.type, m.muted, m.muted_until`,
@@ -294,7 +294,7 @@ export class TeamChatQueryService {
       const ex = await this.db.query<Row>('SELECT id FROM team_chats WHERE company_id = ? AND direct_key = ? LIMIT 1', [u.companyId, key]);
       if (ex.length) {
         await this.db.execute('UPDATE team_chat_members SET left_at = NULL WHERE chat_id = ?', [ex[0].id]);
-        await this.db.execute('UPDATE team_chat_members SET hidden = 0 WHERE chat_id = ? AND user_id = ?', [ex[0].id, u.id]);   // starting it again brings back a chat I deleted for myself
+        await this.db.execute('UPDATE team_chat_members SET hidden = 0, hidden_at = NULL WHERE chat_id = ? AND user_id = ?', [ex[0].id, u.id]);   // starting it again brings back a chat I deleted for myself
         return { id: Number(ex[0].id) };
       }
       const res = await this.db.run(
